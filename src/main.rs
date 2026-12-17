@@ -4,6 +4,7 @@ mod cloudtrail;
 mod fs;
 mod iam;
 mod log_dir;
+mod progress;
 mod time;
 
 use std::io::{self, BufWriter, Write};
@@ -203,7 +204,10 @@ async fn download(args: DownloadArgs) -> Result<()> {
 
     downloader.download(from, to).await?;
     while args.wait && !has_caught_up(&dir, args.to)? {
-        tokio::time::sleep(Duration::from_secs(60)).await;
+        {
+            let _spinner = progress::spinner("Waiting for new logs", "{spinner} {msg} {elapsed}");
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
         downloader.download(from, to).await?;
     }
     Ok(())
@@ -269,6 +273,7 @@ fn is_broken_pipe(error: &anyhow::Error) -> bool {
 fn init_logging(verbose: bool) {
     let mut builder = env_logger::Builder::new();
     if verbose {
+        progress::disable();
         builder
             .filter_level(LevelFilter::Info)
             .filter_module("trailscraper", LevelFilter::Debug);
@@ -276,6 +281,7 @@ fn init_logging(verbose: bool) {
         builder.filter_level(LevelFilter::Warn);
     }
     builder
+        .target(env_logger::Target::Pipe(Box::new(progress::Stderr)))
         .format(|buf, record| writeln!(buf, "{}: {}", record.level(), record.args()))
         .init();
 }
