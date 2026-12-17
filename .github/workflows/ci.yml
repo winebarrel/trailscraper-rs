@@ -15,11 +15,11 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
 
@@ -29,9 +29,9 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
       - run: cargo test
 
   coverage:
@@ -43,11 +43,11 @@ jobs:
       RUSTFLAGS: -Cinstrument-coverage
       LLVM_PROFILE_FILE: ${{ github.workspace }}/target/profraw/%p-%m.profraw
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
       - run: cargo test
       - name: Export coverage
         shell: bash
@@ -58,7 +58,7 @@ jobs:
             jq -r 'select(.executable) | "--object=" + .executable' |
             xargs "$llvm/llvm-cov" export --format=lcov --instr-profile=target/coverage.profdata \
               --ignore-filename-regex='/(registry|rustc|tests)/' > lcov.info
-      - uses: codecov/codecov-action@v7
+      - uses: codecov/codecov-action@v7.1.1
         with:
           files: lcov.info
           disable_search: true
