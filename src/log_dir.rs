@@ -9,14 +9,15 @@ use anyhow::Result;
 use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use flate2::bufread::MultiGzDecoder;
 use log::{debug, warn};
+use rayon::prelude::*;
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use walkdir::WalkDir;
 
-use crate::cloudtrail::Record;
+use crate::cloudtrail::{Filter, Record};
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct Records {
     pub records: Vec<Value>,
@@ -87,11 +88,18 @@ fn log_files(dir: &Path) -> Vec<LogFile> {
         .collect()
 }
 
-pub fn load_records(dir: &Path, from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<Record> {
+/// Loads the matching records, in the order of the files.
+///
+/// Filters each file as it is read, as all records together may not fit into memory.
+pub fn load_records(dir: &Path, filter: &Filter) -> Vec<Record> {
     log_files(dir)
-        .iter()
-        .filter(|file| file.may_contain(from, to))
-        .flat_map(LogFile::records)
+        .par_iter()
+        .filter(|file| file.may_contain(filter.from, filter.to))
+        .flat_map_iter(|file| {
+            let mut records = file.records();
+            records.retain(|record| filter.matches(record));
+            records
+        })
         .collect()
 }
 

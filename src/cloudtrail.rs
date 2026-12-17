@@ -195,32 +195,22 @@ pub fn generate_policy(records: &[Record], catalog: &Catalog) -> Result<PolicyDo
     Ok(PolicyDocument::new(statements))
 }
 
-/// Keeps records in the given timeframe, issued by one of the roles if any are given.
-pub fn filter_records(
-    records: Vec<Record>,
-    role_arns: &[String],
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-) -> Vec<Record> {
-    let filtered: Vec<Record> = records
-        .into_iter()
-        .filter(|r| from <= r.event_time && r.event_time <= to)
-        .filter(|r| {
-            role_arns.is_empty()
-                || r.assumed_role_arn
-                    .as_ref()
-                    .is_some_and(|arn| role_arns.contains(arn))
-        })
-        .collect();
+/// Selects records in a timeframe, issued by one of the roles if any are given.
+pub struct Filter {
+    pub role_arns: Vec<String>,
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+}
 
-    if filtered.is_empty() {
-        warn!(
-            "No records matching your criteria found! Did you use the right filters? \
-             Did you download the right logfiles? \
-             It might take about 15 minutes for events to turn up in CloudTrail logs."
-        );
+impl Filter {
+    pub fn matches(&self, record: &Record) -> bool {
+        (self.from..=self.to).contains(&record.event_time)
+            && (self.role_arns.is_empty()
+                || record
+                    .assumed_role_arn
+                    .as_ref()
+                    .is_some_and(|arn| self.role_arns.contains(arn)))
     }
-    filtered
 }
 
 #[cfg(test)]
