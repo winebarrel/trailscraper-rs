@@ -1,6 +1,7 @@
 # trailscraper-rs
 
 [![CI](https://github.com/winebarrel/trailscraper-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/winebarrel/trailscraper-rs/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/winebarrel/trailscraper-rs/graph/badge.svg)](https://codecov.io/gh/winebarrel/trailscraper-rs)
 
 A command-line tool to get valuable information out of AWS CloudTrail.
 

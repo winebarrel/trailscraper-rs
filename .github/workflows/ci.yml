@@ -33,3 +33,33 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test
+
+  coverage:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # for the upload to Codecov
+    env:
+      RUSTFLAGS: -Cinstrument-coverage
+      LLVM_PROFILE_FILE: ${{ github.workspace }}/target/profraw/%p-%m.profraw
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test
+      - name: Export coverage
+        shell: bash
+        run: |
+          llvm=$(rustc --print target-libdir)/../bin
+          "$llvm/llvm-profdata" merge -sparse target/profraw/*.profraw -o target/coverage.profdata
+          cargo test --no-run --message-format=json |
+            jq -r 'select(.executable) | "--object=" + .executable' |
+            xargs "$llvm/llvm-cov" export --format=lcov --instr-profile=target/coverage.profdata \
+              --ignore-filename-regex='/(registry|rustc|tests)/' > lcov.info
+      - uses: codecov/codecov-action@v7
+        with:
+          files: lcov.info
+          disable_search: true
+          use_oidc: true
