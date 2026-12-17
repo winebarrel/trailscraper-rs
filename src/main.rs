@@ -264,3 +264,23 @@ fn init_logging(verbose: bool) {
         .format(|buf, record| writeln!(buf, "{}: {}", record.level(), record.args()))
         .init();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_for_events_after_the_timeframe() {
+        // The last event is from 2017-12-11T15:04:51Z.
+        let logs = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data"));
+        let empty = tempfile::tempdir().unwrap();
+        for (dir, to, expected) in [
+            (logs, "2017-12-11T15:04:50Z", true),
+            (logs, "2017-12-11T15:04:51Z", false),
+            (empty.path(), "2017-12-11T15:04:50Z", false),
+        ] {
+            let to = time::parse(to).unwrap();
+            assert_eq!(has_caught_up(dir, to).unwrap(), expected, "{to}");
+        }
+    }
+}
