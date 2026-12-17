@@ -278,6 +278,19 @@ jobs:
 
           gh release create "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
 
+  custom-attest:
+    needs:
+      - plan
+      - build-local-artifacts
+      - build-global-artifacts
+    uses: $/.github/workflows/attest.yml
+    with:
+      plan: ${{ needs.plan.outputs.val }}
+    secrets: inherit
+    permissions:
+      "attestations": "write"
+      "id-token": "write"
+
   publish-homebrew-formula:
     needs:
       - plan
@@ -329,6 +342,7 @@ jobs:
       - plan
       - host
       - publish-homebrew-formula
+      - custom-attest
     # use "always() && ..." to allow us to wait for all publish jobs while
     # still allowing individual publish jobs to skip themselves (for prereleases).
     # "host" however must run to completion, no skipping allowed!

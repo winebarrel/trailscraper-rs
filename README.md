@@ -18,6 +18,12 @@ This installs the command `trailscraper`, so it conflicts with the `trailscraper
 
 Prebuilt archives for macOS (Apple Silicon), Linux (x86_64, aarch64) and Windows (x86_64) are on the [releases page](https://github.com/winebarrel/trailscraper-rs/releases).
 
+The archives, the checksums and the binaries have [artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations). To verify the installed binary:
+
+```
+gh attestation verify "$(which trailscraper)" --repo winebarrel/trailscraper-rs
+```
+
 ## Usage
 
 Download logs from S3. Include us-east-1 to get the events of global services such as IAM and STS.
