@@ -380,6 +380,12 @@ mod tests {
     }
 
     #[test]
+    fn rejects_actions_without_service() {
+        let error = serde_json::from_str::<Action>(r#""PutObject""#).unwrap_err();
+        assert!(error.to_string().contains("invalid action: PutObject"));
+    }
+
+    #[test]
     fn title_cases_prefixes() {
         assert_eq!(title_case("describe"), "Describe");
         assert_eq!(title_case("GET"), "Get");

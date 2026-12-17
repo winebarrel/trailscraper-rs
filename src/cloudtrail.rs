@@ -291,6 +291,22 @@ mod tests {
     }
 
     #[test]
+    fn maps_event_sources_to_iam_prefixes() {
+        for (source, expected) in [
+            ("ec2.amazonaws.com", "ec2"),
+            ("monitoring.amazonaws.com", "cloudwatch"),
+            ("appstream2.amazonaws.com", "appstream"),
+            ("models.lex.amazonaws.com", "lex"),
+            ("runtime.lex.amazonaws.com", "lex"),
+            ("mturk-requester.amazonaws.com", "mechanicalturk"),
+            ("streams.dynamodb.amazonaws.com", "dynamodb"),
+            ("tagging.amazonaws.com", "tag"),
+        ] {
+            assert_eq!(record(source, "Any", json!({})).iam_prefix(), expected);
+        }
+    }
+
+    #[test]
     fn guesses_actions_of_unknown_operations() {
         let mut unknown = BTreeSet::new();
         let statement = record("new.amazonaws.com", "DoThing20200101", json!({}))
@@ -373,6 +389,21 @@ mod tests {
     fn skips_unknown_api_gateway_operations() {
         let record = record("apigateway.amazonaws.com", "NoSuchOperation", json!({}));
         assert_eq!(record.to_statement(&fixture(), &mut BTreeSet::new()), None);
+    }
+
+    #[test]
+    fn skips_api_gateway_events_without_definitions() {
+        let catalog: Catalog =
+            serde_json::from_value(json!({"services": {}, "api_gateway": null})).unwrap();
+        let mut unknown = BTreeSet::new();
+        let record = record("apigateway.amazonaws.com", "CreateRestApi", json!({}));
+        assert_eq!(record.to_statement(&catalog, &mut unknown), None);
+        assert!(
+            unknown
+                .first()
+                .unwrap()
+                .contains("trailscraper update-cache")
+        );
     }
 
     #[test]
