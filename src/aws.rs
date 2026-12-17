@@ -12,6 +12,7 @@ use log::info;
 
 use crate::cloudtrail::Record;
 use crate::fs::write_atomically;
+use crate::progress;
 
 async fn load_config() -> SdkConfig {
     aws_config::load_defaults(BehaviorVersion::latest()).await
@@ -32,9 +33,12 @@ pub async fn lookup_events(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec
         .into_paginator()
         .send();
 
+    let spinner = progress::spinner("Looking up events", "{spinner} {msg} {pos}");
     let mut records = Vec::new();
     while let Some(page) = pages.next().await {
-        for event in page.context("could not look up events")?.events() {
+        let page = page.context("could not look up events")?;
+        spinner.inc(page.events().len() as u64);
+        for event in page.events() {
             if let Some(json) = event.cloud_trail_event() {
                 records.extend(Record::parse(serde_json::from_str(json)?));
             }
@@ -114,15 +118,21 @@ impl Downloader {
 
     /// Downloads the logs that do not exist locally yet.
     pub async fn download(&self, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
-        let keys: Vec<Vec<String>> = stream::iter(self.location.key_prefixes(from, to))
+        let prefixes = self.location.key_prefixes(from, to);
+        let bar = progress::bar("Listing", prefixes.len());
+        let keys: Vec<String> = stream::iter(prefixes)
             .map(|prefix| self.list_missing(prefix))
             .buffered(self.parallelism)
-            .try_collect()
+            .inspect_ok(|_| bar.inc(1))
+            .try_concat()
             .await?;
+        drop(bar);
 
-        stream::iter(keys.into_iter().flatten())
+        let bar = progress::bar("Downloading", keys.len());
+        stream::iter(keys)
             .map(|key| self.download_file(key))
             .buffer_unordered(self.parallelism)
+            .inspect_ok(|_| bar.inc(1))
             .try_collect()
             .await
     }

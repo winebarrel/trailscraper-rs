@@ -16,6 +16,7 @@ use serde_json::Value;
 use walkdir::WalkDir;
 
 use crate::cloudtrail::{Filter, Record};
+use crate::progress;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -92,12 +93,16 @@ fn log_files(dir: &Path) -> Vec<LogFile> {
 ///
 /// Filters each file as it is read, as all records together may not fit into memory.
 pub fn load_records(dir: &Path, filter: &Filter) -> Vec<Record> {
-    log_files(dir)
+    let mut files = log_files(dir);
+    files.retain(|file| file.may_contain(filter.from, filter.to));
+
+    let bar = progress::bar("Loading", files.len());
+    files
         .par_iter()
-        .filter(|file| file.may_contain(filter.from, filter.to))
         .flat_map_iter(|file| {
             let mut records = file.records();
             records.retain(|record| filter.matches(record));
+            bar.inc(1);
             records
         })
         .collect()

@@ -1,0 +1,6 @@
+coverage:
+  status:
+    patch:
+      default:
+        # Some lines cannot be tested sensibly, e.g. the wait of download --wait
+        threshold: 5%
