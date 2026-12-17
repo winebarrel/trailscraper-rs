@@ -1,0 +1,8 @@
+trailscraper-rs
+Copyright 2026 winebarrel
+
+This product is a Rust port of TrailScraper
+(https://github.com/flosell/trailscraper), licensed under the Apache License,
+Version 2.0.
+
+The files under tests/data/ are copied unchanged from TrailScraper.
