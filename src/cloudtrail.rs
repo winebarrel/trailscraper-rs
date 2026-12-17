@@ -1,11 +1,14 @@
 //! CloudTrail records and their translation into IAM statements.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, NaiveDateTime, Utc};
 use log::warn;
+use serde::Deserialize;
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 use crate::catalog::{Catalog, without_version};
 use crate::iam::{Action, PolicyDocument, Statement};
@@ -17,59 +20,153 @@ pub struct Record {
     pub event_time: DateTime<Utc>,
     pub resource_arns: Vec<String>,
     pub assumed_role_arn: Option<String>,
-    pub raw: Value,
+    /// The JSON text of the record. Kept as text, as building a Value for each record is slow.
+    pub raw: String,
+}
+
+/// The fields of a record that are needed.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Fields<'a> {
+    #[serde(borrow)]
+    event_source: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    event_name: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    event_time: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    resources: Option<Vec<Resource<'a>>>,
+    #[serde(borrow)]
+    user_identity: Option<Identity<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Resource<'a> {
+    #[serde(borrow, rename = "ARN")]
+    arn: Option<Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Identity<'a> {
+    #[serde(borrow, rename = "type")]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    session_context: Option<SessionContext<'a>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionContext<'a> {
+    #[serde(borrow)]
+    session_issuer: Option<SessionIssuer<'a>>,
+}
+
+#[derive(Deserialize)]
+struct SessionIssuer<'a> {
+    #[serde(borrow)]
+    arn: Option<Cow<'a, str>>,
 }
 
 impl Record {
-    fn from_json(raw: Value) -> Result<Self> {
-        let field = |name: &str| {
-            raw[name]
-                .as_str()
+    fn from_json(raw: &RawValue) -> Result<Self> {
+        let fields: Fields = serde_json::from_str(raw.get())?;
+        let field = |value: Option<Cow<str>>, name: &str| {
+            value
+                .map(Cow::into_owned)
                 .with_context(|| format!("missing {name}"))
         };
 
-        let event_time = NaiveDateTime::parse_from_str(field("eventTime")?, "%Y-%m-%dT%H:%M:%SZ")
+        let event_time = field(fields.event_time, "eventTime")?;
+        let event_time = NaiveDateTime::parse_from_str(&event_time, "%Y-%m-%dT%H:%M:%SZ")
             .context("invalid eventTime")?
             .and_utc();
 
-        let mut resource_arns: Vec<String> = raw["resources"]
-            .as_array()
+        let mut resource_arns: Vec<String> = fields
+            .resources
             .into_iter()
             .flatten()
-            .filter_map(|resource| resource["ARN"].as_str())
-            .map(str::to_string)
+            .filter_map(|resource| resource.arn)
+            .map(Cow::into_owned)
             .collect();
         if resource_arns.is_empty() {
             resource_arns.push("*".to_string());
         }
 
-        let identity = raw.get("userIdentity").context("missing userIdentity")?;
-        let assumed_role_arn =
-            if identity["type"] == "AssumedRole" && identity.get("sessionContext").is_some() {
-                let arn = identity["sessionContext"]["sessionIssuer"]["arn"]
-                    .as_str()
-                    .context("missing sessionIssuer.arn")?;
-                Some(arn.to_string())
-            } else {
-                None
-            };
+        let identity = fields.user_identity.context("missing userIdentity")?;
+        let assumed_role_arn = match identity.session_context {
+            Some(context) if identity.kind.as_deref() == Some("AssumedRole") => Some(
+                context
+                    .session_issuer
+                    .and_then(|issuer| issuer.arn)
+                    .context("missing sessionIssuer.arn")?
+                    .into_owned(),
+            ),
+            _ => None,
+        };
 
         Ok(Self {
-            event_source: field("eventSource")?.to_string(),
-            event_name: field("eventName")?.to_string(),
+            event_source: field(fields.event_source, "eventSource")?,
+            event_name: field(fields.event_name, "eventName")?,
             event_time,
             resource_arns,
             assumed_role_arn,
-            raw,
+            raw: raw.get().to_string(),
         })
     }
 
     /// Parses a record, or warns and returns `None` if it is malformed.
-    pub fn parse(raw: Value) -> Option<Self> {
-        let id = raw["eventID"].as_str().unwrap_or("unknown").to_string();
+    pub fn parse(raw: &RawValue) -> Option<Self> {
         Self::from_json(raw)
-            .inspect_err(|e| warn!("Could not parse record (eventID: {id}): {e:#}"))
+            .inspect_err(|e| {
+                #[derive(Deserialize)]
+                struct Id<'a> {
+                    #[serde(borrow, rename = "eventID")]
+                    id: Option<Cow<'a, str>>,
+                }
+                let id = serde_json::from_str::<Id>(raw.get())
+                    .ok()
+                    .and_then(|id| id.id);
+                let id = id.as_deref().unwrap_or("unknown");
+                warn!("Could not parse record (eventID: {id}): {e:#}");
+            })
             .ok()
+    }
+
+    /// Removes the whitespace between the tokens of the JSON text, as serde_json would print it.
+    pub fn compact(&mut self) {
+        let mut compact = Vec::with_capacity(self.raw.len());
+        let (mut in_string, mut escaped) = (false, false);
+        for &byte in self.raw.as_bytes() {
+            if in_string {
+                compact.push(byte);
+                if escaped {
+                    // serde_json writes some escapes differently, e.g. \/ as /.
+                    if matches!(byte, b'u' | b'/') {
+                        return self.reprint();
+                    }
+                    escaped = false;
+                } else if byte == b'\\' {
+                    escaped = true;
+                } else if byte == b'"' {
+                    in_string = false;
+                }
+            } else if !byte.is_ascii_whitespace() {
+                // serde_json writes exponents differently, e.g. 1e5 as 1e+5.
+                if matches!(byte, b'e' | b'E') && compact.last().is_some_and(u8::is_ascii_digit) {
+                    return self.reprint();
+                }
+                compact.push(byte);
+                in_string = byte == b'"';
+            }
+        }
+        // Only ASCII bytes were removed.
+        self.raw = String::from_utf8(compact).expect("valid UTF-8");
+    }
+
+    fn reprint(&mut self) {
+        let value: Value = serde_json::from_str(&self.raw).expect("valid JSON");
+        self.raw = value.to_string();
     }
 
     fn iam_prefix(&self) -> &str {
@@ -127,7 +224,15 @@ impl Record {
         catalog: &Catalog,
         unknown: &mut BTreeSet<String>,
     ) -> Option<Statement> {
-        let parameters = &self.raw["requestParameters"];
+        #[derive(Deserialize)]
+        struct Parameters {
+            #[serde(rename = "requestParameters")]
+            parameters: Option<Value>,
+        }
+        let parameters = serde_json::from_str::<Parameters>(&self.raw)
+            .ok()
+            .and_then(|p| p.parameters)
+            .unwrap_or_default();
         let has_api_id = parameters.get("apiId").is_some();
         let has_rest_api_id = parameters.get("restApiId").is_some();
 
@@ -229,7 +334,11 @@ mod tests {
         raw.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
-        Record::from_json(raw).unwrap()
+        Record::from_json(&raw_value(raw)).unwrap()
+    }
+
+    fn raw_value(value: Value) -> Box<RawValue> {
+        serde_json::value::to_raw_value(&value).unwrap()
     }
 
     fn with_arn(source: &str, name: &str, arn: &str) -> Record {
@@ -398,7 +507,27 @@ mod tests {
 
     #[test]
     fn malformed_records_are_dropped() {
-        assert_eq!(Record::parse(json!({"eventName": "Foo"})), None);
+        assert_eq!(Record::parse(&raw_value(json!({"eventName": "Foo"}))), None);
+    }
+
+    fn compact(raw: &str) -> String {
+        let mut record = record("ec2.amazonaws.com", "DescribeVpcs", json!({}));
+        record.raw = raw.to_string();
+        record.compact();
+        record.raw
+    }
+
+    #[test]
+    fn compacts_like_serde_json() {
+        for raw in [
+            "{\n  \"a\" : [ 1.50, -0, 1e5 ],\n  \"b\": \"x y\\n\\\" z\\\\\"\t}",
+            "{ \"a\": \"\\u00e9 \\/ \\u001F\" }",
+            "{ \"a\": \"é\" }",
+            "[1E5, 2e-3, true, false, null]",
+        ] {
+            let value: Value = serde_json::from_str(raw).unwrap();
+            assert_eq!(compact(raw), value.to_string(), "{raw}");
+        }
     }
 
     #[test]

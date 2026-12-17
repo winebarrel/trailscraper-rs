@@ -7,7 +7,7 @@ mod log_dir;
 mod progress;
 mod time;
 
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -130,6 +130,10 @@ struct SelectArgs {
     #[arg(long)]
     use_cloudtrail_api: bool,
 
+    /// Print the records as they are in the logs instead of without whitespace
+    #[arg(long)]
+    keep_whitespace: bool,
+
     /// Start date, e.g. "2017-01-01" or "-1days"
     #[arg(long, default_value = "1970-01-01", value_parser = time::parse, allow_hyphen_values = true)]
     from: DateTime<Local>,
@@ -156,8 +160,12 @@ async fn run(command: Command) -> Result<()> {
         Command::Download(args) => download(args).await,
         Command::Select(args) => select(args).await,
         Command::Generate => {
+            let mut input = String::new();
+            io::stdin()
+                .read_to_string(&mut input)
+                .context("could not read records")?;
             let records: Records =
-                serde_json::from_reader(io::stdin().lock()).context("could not read records")?;
+                serde_json::from_str(&input).context("could not read records")?;
             let catalog = Catalog::load(&fs::expand_home(Path::new(CACHE))?).await?;
             print(cloudtrail::generate_policy(&records.parse(), &catalog)?.to_json()?)
         }
@@ -238,9 +246,12 @@ async fn select(args: SelectArgs) -> Result<()> {
     let records = if args.use_cloudtrail_api {
         let mut records = aws::lookup_events(filter.from, filter.to).await?;
         records.retain(|record| filter.matches(record));
+        if !args.keep_whitespace {
+            records.iter_mut().for_each(cloudtrail::Record::compact);
+        }
         records
     } else {
-        log_dir::load_records(&args.log_dir.expand()?, &filter)
+        log_dir::load_records(&args.log_dir.expand()?, &filter, args.keep_whitespace)
     };
 
     if records.is_empty() {
@@ -251,12 +262,15 @@ async fn select(args: SelectArgs) -> Result<()> {
         );
     }
 
-    let records = Records {
-        records: records.into_iter().map(|record| record.raw).collect(),
-    };
     let mut stdout = BufWriter::new(io::stdout().lock());
-    serde_json::to_writer(&mut stdout, &records).map_err(io::Error::from)?;
-    writeln!(stdout)?;
+    stdout.write_all(b"{\"Records\":[")?;
+    for (i, record) in records.iter().enumerate() {
+        if i > 0 {
+            stdout.write_all(b",")?;
+        }
+        stdout.write_all(record.raw.as_bytes())?;
+    }
+    stdout.write_all(b"]}\n")?;
     Ok(stdout.flush()?)
 }
 

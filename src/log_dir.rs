@@ -1,7 +1,7 @@
 //! CloudTrail log files on disk.
 
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -11,20 +11,21 @@ use flate2::bufread::MultiGzDecoder;
 use log::{debug, warn};
 use rayon::prelude::*;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use walkdir::WalkDir;
 
 use crate::cloudtrail::{Filter, Record};
 use crate::progress;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-pub struct Records {
-    pub records: Vec<Value>,
+pub struct Records<'a> {
+    #[serde(borrow)]
+    pub records: Vec<&'a RawValue>,
 }
 
-impl Records {
+impl Records<'_> {
     pub fn parse(self) -> Vec<Record> {
         self.records.into_iter().filter_map(Record::parse).collect()
     }
@@ -62,8 +63,9 @@ impl LogFile {
     }
 
     fn read(&self) -> Result<Vec<Record>> {
-        let decoder = MultiGzDecoder::new(BufReader::new(File::open(&self.path)?));
-        let records: Records = serde_json::from_reader(BufReader::new(decoder))?;
+        let mut json = Vec::new();
+        MultiGzDecoder::new(BufReader::new(File::open(&self.path)?)).read_to_end(&mut json)?;
+        let records: Records = serde_json::from_slice(&json)?;
         Ok(records.parse())
     }
 
@@ -92,7 +94,8 @@ fn log_files(dir: &Path) -> Vec<LogFile> {
 /// Loads the matching records, in the order of the files.
 ///
 /// Filters each file as it is read, as all records together may not fit into memory.
-pub fn load_records(dir: &Path, filter: &Filter) -> Vec<Record> {
+/// Compacts the JSON text of the records unless `keep_whitespace` is set.
+pub fn load_records(dir: &Path, filter: &Filter, keep_whitespace: bool) -> Vec<Record> {
     let mut files = log_files(dir);
     files.retain(|file| file.may_contain(filter.from, filter.to));
 
@@ -102,6 +105,9 @@ pub fn load_records(dir: &Path, filter: &Filter) -> Vec<Record> {
         .flat_map_iter(|file| {
             let mut records = file.records();
             records.retain(|record| filter.matches(record));
+            if !keep_whitespace {
+                records.iter_mut().for_each(Record::compact);
+            }
             bar.inc(1);
             records
         })
