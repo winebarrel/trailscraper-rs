@@ -1,0 +1,138 @@
+//! CloudTrail log files on disk.
+
+use std::fs::File;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use anyhow::Result;
+use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
+use flate2::bufread::MultiGzDecoder;
+use log::{debug, warn};
+use regex::Regex;
+use serde::Deserialize;
+use serde_json::Value;
+use walkdir::WalkDir;
+
+use crate::cloudtrail::Record;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Records {
+    pub records: Vec<Value>,
+}
+
+impl Records {
+    pub fn parse(self) -> Vec<Record> {
+        self.records.into_iter().filter_map(Record::parse).collect()
+    }
+}
+
+struct LogFile {
+    path: PathBuf,
+    /// When the file was delivered. Taken from its name.
+    timestamp: DateTime<Utc>,
+}
+
+impl LogFile {
+    fn new(path: &Path) -> Option<Self> {
+        static NAME: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(
+                r"^[0-9]+_CloudTrail_[a-z0-9-]+_([0-9]{8}T[0-9]{4}Z)_[a-zA-Z0-9]+\.json\.gz$",
+            )
+            .unwrap()
+        });
+
+        let captures = NAME.captures(path.file_name()?.to_str()?)?;
+        let timestamp = NaiveDateTime::parse_from_str(&captures[1], "%Y%m%dT%H%MZ").ok()?;
+        Some(Self {
+            path: path.to_path_buf(),
+            timestamp: timestamp.and_utc(),
+        })
+    }
+
+    /// Reads the records, or warns and returns nothing if the file is unreadable.
+    fn records(&self) -> Vec<Record> {
+        debug!("Loading {}", self.path.display());
+        self.read()
+            .inspect_err(|e| warn!("Could not load {}: {e:#}", self.path.display()))
+            .unwrap_or_default()
+    }
+
+    fn read(&self) -> Result<Vec<Record>> {
+        let decoder = MultiGzDecoder::new(BufReader::new(File::open(&self.path)?));
+        let records: Records = serde_json::from_reader(BufReader::new(decoder))?;
+        Ok(records.parse())
+    }
+
+    /// Events are delivered with a delay, so files up to an hour later may contain them.
+    fn may_contain(&self, from: DateTime<Utc>, to: DateTime<Utc>) -> bool {
+        from <= self.timestamp && self.timestamp - TimeDelta::hours(1) <= to
+    }
+}
+
+fn log_files(dir: &Path) -> Vec<LogFile> {
+    WalkDir::new(dir)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_map(|entry| entry.inspect_err(|e| warn!("{e}")).ok())
+        .filter(|entry| !entry.file_type().is_dir())
+        .filter_map(|entry| {
+            let file = LogFile::new(entry.path());
+            if file.is_none() {
+                warn!("Invalid filename: {}", entry.file_name().display());
+            }
+            file
+        })
+        .collect()
+}
+
+pub fn load_records(dir: &Path, from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<Record> {
+    log_files(dir)
+        .iter()
+        .filter(|file| file.may_contain(from, to))
+        .flat_map(LogFile::records)
+        .collect()
+}
+
+pub fn last_event_timestamp(dir: &Path) -> Option<DateTime<Utc>> {
+    let mut files = log_files(dir);
+    files.sort_by_key(|file| file.timestamp);
+    files
+        .iter()
+        .rev()
+        .find_map(|file| file.records().iter().map(|r| r.event_time).max())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAME: &str =
+        "111111111111_CloudTrail_eu-central-1_20171211T1505Z_A6kvhMoVeCsc7v8U.json.gz";
+
+    #[test]
+    fn parses_timestamp_from_filename() {
+        let file = LogFile::new(&Path::new("/logs/2017/12/11").join(NAME)).unwrap();
+        assert_eq!(file.timestamp.to_rfc3339(), "2017-12-11T15:05:00+00:00");
+    }
+
+    #[test]
+    fn rejects_other_filenames() {
+        for name in [
+            "foo_20171211T1505Z_A6kvhMoVeCsc7v8U.json.gz".to_string(),
+            NAME.replace(".json.gz", ".txt"),
+            format!("{NAME}.part"),
+        ] {
+            assert!(LogFile::new(Path::new(&name)).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn unreadable_files_have_no_records() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(NAME), "not gzip").unwrap();
+        let file = LogFile::new(&dir.path().join(NAME)).unwrap();
+        assert!(file.records().is_empty());
+    }
+}

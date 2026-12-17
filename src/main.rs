@@ -1,0 +1,254 @@
+mod aws;
+mod cloudtrail;
+mod iam;
+mod log_dir;
+mod time;
+
+use std::io::{self, Write};
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use chrono::{DateTime, Local, Utc};
+use clap::{Args, Parser, Subcommand};
+use log::LevelFilter;
+use serde_json::{Value, json};
+
+use crate::aws::{Downloader, LogLocation};
+use crate::iam::PolicyDocument;
+use crate::log_dir::Records;
+
+/// A command-line tool to get valuable information out of AWS CloudTrail.
+#[derive(Parser)]
+#[command(name = "trailscraper", version)]
+struct Cli {
+    /// Print more information about what is going on
+    #[arg(long, global = true)]
+    verbose: bool,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Downloads CloudTrail Logs from S3
+    Download(DownloadArgs),
+    /// Finds all CloudTrail records matching the given filters and prints them
+    Select(SelectArgs),
+    /// Generates a policy that allows the events passed in through STDIN
+    Generate,
+    /// Extend a policy passed in through STDIN by guessing related actions
+    Guess {
+        /// Only guess actions with the given prefix, e.g. Describe (can be passed multiple times)
+        #[arg(long)]
+        only: Vec<String>,
+    },
+    /// Print the most recent cloudtrail event timestamp
+    LastEventTimestamp {
+        #[command(flatten)]
+        log_dir: LogDir,
+    },
+}
+
+#[derive(Args)]
+struct LogDir {
+    /// Directory with the logfiles
+    #[arg(
+        long = "log-dir",
+        value_name = "DIR",
+        default_value = "~/.trailscraper/logs"
+    )]
+    path: PathBuf,
+}
+
+impl LogDir {
+    /// The path with a leading "~" expanded.
+    fn expand(&self) -> Result<PathBuf> {
+        match self.path.strip_prefix("~") {
+            Ok(rest) => Ok(std::env::home_dir()
+                .context("could not find the home directory")?
+                .join(rest)),
+            Err(_) => Ok(self.path.clone()),
+        }
+    }
+}
+
+#[derive(Args)]
+struct DownloadArgs {
+    /// The S3 bucket that contains cloud-trail logs
+    #[arg(long)]
+    bucket: String,
+
+    /// Prefix in the S3 bucket (including trailing slash)
+    #[arg(long, default_value = "")]
+    prefix: String,
+
+    /// ID of the organisation we want to look at, for organisational trails (can be passed multiple times)
+    #[arg(long)]
+    org_id: Vec<String>,
+
+    /// ID of the account we want to look at (can be passed multiple times)
+    #[arg(long, required = true)]
+    account_id: Vec<String>,
+
+    /// Region we want to look at (can be passed multiple times)
+    #[arg(long, required = true)]
+    region: Vec<String>,
+
+    #[command(flatten)]
+    log_dir: LogDir,
+
+    /// Start date, e.g. "2017-01-01" or "-1days"
+    #[arg(long, default_value = "one day ago", value_parser = time::parse, allow_hyphen_values = true)]
+    from: DateTime<Local>,
+
+    /// End date, e.g. "2017-01-01" or "now"
+    #[arg(long, default_value = "now", value_parser = time::parse, allow_hyphen_values = true)]
+    to: DateTime<Local>,
+
+    /// Wait until events after the specified timeframe are found
+    #[arg(long)]
+    wait: bool,
+
+    /// How many files to download in parallel
+    #[arg(long, default_value = "10")]
+    parallelism: NonZeroUsize,
+}
+
+#[derive(Args)]
+struct SelectArgs {
+    #[command(flatten)]
+    log_dir: LogDir,
+
+    /// Only consider events from this role (can be passed multiple times)
+    #[arg(long)]
+    filter_assumed_role_arn: Vec<String>,
+
+    /// Pull events from the CloudTrail API instead of the log directory
+    #[arg(long)]
+    use_cloudtrail_api: bool,
+
+    /// Start date, e.g. "2017-01-01" or "-1days"
+    #[arg(long, default_value = "1970-01-01", value_parser = time::parse, allow_hyphen_values = true)]
+    from: DateTime<Local>,
+
+    /// End date, e.g. "2017-01-01" or "now"
+    #[arg(long, default_value = "now", value_parser = time::parse, allow_hyphen_values = true)]
+    to: DateTime<Local>,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    init_logging(cli.verbose);
+
+    match run(cli.command).await {
+        // E.g. "trailscraper select | head"
+        Err(e) if is_broken_pipe(&e) => Ok(()),
+        result => result,
+    }
+}
+
+async fn run(command: Command) -> Result<()> {
+    match command {
+        Command::Download(args) => download(args).await,
+        Command::Select(args) => select(args).await,
+        Command::Generate => {
+            let records: Records =
+                serde_json::from_reader(io::stdin().lock()).context("could not read records")?;
+            print(cloudtrail::generate_policy(&records.parse())?.to_json()?)
+        }
+        Command::Guess { only } => {
+            let policy: PolicyDocument =
+                serde_json::from_reader(io::stdin().lock()).context("could not read policy")?;
+            let prefixes: Vec<String> = only.iter().map(|s| iam::title_case(s)).collect();
+            print(iam::guess_statements(policy, &prefixes).to_json()?)
+        }
+        Command::LastEventTimestamp { log_dir } => {
+            let dir = log_dir.expand()?;
+            let timestamp = log_dir::last_event_timestamp(&dir)
+                .with_context(|| format!("no events found in {}", dir.display()))?;
+            print(timestamp.format(TIME_FORMAT))
+        }
+    }
+}
+
+const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S%:z";
+
+async fn download(args: DownloadArgs) -> Result<()> {
+    let dir = args.log_dir.expand()?;
+    let location = LogLocation {
+        bucket: args.bucket,
+        prefix: args.prefix,
+        org_ids: args.org_id,
+        account_ids: args.account_id,
+        regions: args.region,
+    };
+    let downloader = Downloader::new(location, dir.clone(), args.parallelism.get()).await;
+    let (from, to) = (args.from.to_utc(), args.to.to_utc());
+
+    downloader.download(from, to).await?;
+    while args.wait && !has_caught_up(&dir, args.to)? {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        downloader.download(from, to).await?;
+    }
+    Ok(())
+}
+
+fn has_caught_up(dir: &Path, to: DateTime<Local>) -> Result<bool> {
+    let last = log_dir::last_event_timestamp(dir);
+    if last.is_some_and(|last| last > to) {
+        return Ok(true);
+    }
+    let last = last.map_or("none".to_string(), |last| {
+        last.with_timezone(&Local).format(TIME_FORMAT).to_string()
+    });
+    print(format_args!(
+        "CloudTrail logs haven't caught up to {} yet. Most recent timestamp: {last}. \
+         Trying again in 60sec.",
+        to.format(TIME_FORMAT)
+    ))?;
+    Ok(false)
+}
+
+async fn select(args: SelectArgs) -> Result<()> {
+    let (from, to): (DateTime<Utc>, DateTime<Utc>) = (args.from.to_utc(), args.to.to_utc());
+    let records = if args.use_cloudtrail_api {
+        aws::lookup_events(from, to).await?
+    } else {
+        log_dir::load_records(&args.log_dir.expand()?, from, to)
+    };
+
+    let records: Vec<Value> =
+        cloudtrail::filter_records(records, &args.filter_assumed_role_arn, from, to)
+            .into_iter()
+            .map(|record| record.raw)
+            .collect();
+    print(json!({ "Records": records }))
+}
+
+fn print(line: impl std::fmt::Display) -> Result<()> {
+    Ok(writeln!(io::stdout(), "{line}")?)
+}
+
+fn is_broken_pipe(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<io::Error>()
+        .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
+}
+
+fn init_logging(verbose: bool) {
+    let mut builder = env_logger::Builder::new();
+    if verbose {
+        builder
+            .filter_level(LevelFilter::Info)
+            .filter_module("trailscraper", LevelFilter::Debug);
+    } else {
+        builder.filter_level(LevelFilter::Warn);
+    }
+    builder
+        .format(|buf, record| writeln!(buf, "{}: {}", record.level(), record.args()))
+        .init();
+}

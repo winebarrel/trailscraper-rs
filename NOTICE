@@ -1,0 +1,14 @@
+trailscraper-rs
+Copyright 2026 winebarrel
+
+This product is a Rust port of TrailScraper
+(https://github.com/flosell/trailscraper), licensed under the Apache License,
+Version 2.0.
+
+data/known-iam-actions.txt and the files under tests/data/ are copied unchanged
+from TrailScraper.
+
+data/apigateway.tsv and data/apigatewayv2.tsv are extracted from the service
+definitions in botocore (https://github.com/boto/botocore), licensed under the
+Apache License, Version 2.0.
+Copyright 2012-2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
