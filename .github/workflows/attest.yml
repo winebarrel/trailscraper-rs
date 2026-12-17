@@ -1,0 +1,56 @@
+# Called by release.yml, see host-jobs in dist-workspace.toml.
+name: Attest
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  attestations: write
+
+jobs:
+  attest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: artifacts-build-*
+          path: dist
+          merge-multiple: true
+
+      - name: Extract binaries
+        run: |
+          for archive in dist/trailscraper-rs-*.tar.xz; do
+            dir=bin/$(basename "$archive" .tar.xz)
+            mkdir -p "$dir"
+            tar -xf "$archive" -C "$dir" --strip-components=1
+          done
+          for archive in dist/trailscraper-rs-*.zip; do
+            unzip -q "$archive" -d "bin/$(basename "$archive" .zip)"
+          done
+
+      # sha256.sum lists the archives.
+      - name: Attest archives
+        uses: actions/attest@v4
+        with:
+          subject-checksums: dist/sha256.sum
+
+      - name: Attest checksums
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/sha256.sum
+            dist/*.sha256
+
+      # Homebrew installs the binary out of the archive, so attest it as well
+      # for a check of the installed trailscraper.
+      - name: Attest binaries
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            bin/*/trailscraper
+            bin/*/trailscraper.exe
