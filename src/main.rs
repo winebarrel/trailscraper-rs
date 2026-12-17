@@ -6,19 +6,19 @@ mod iam;
 mod log_dir;
 mod time;
 
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local};
 use clap::{Args, Parser, Subcommand};
-use log::LevelFilter;
-use serde_json::{Value, json};
+use log::{LevelFilter, warn};
 
 use crate::aws::{Downloader, LogLocation};
 use crate::catalog::Catalog;
+use crate::cloudtrail::Filter;
 use crate::iam::PolicyDocument;
 use crate::log_dir::Records;
 
@@ -226,19 +226,34 @@ fn has_caught_up(dir: &Path, to: DateTime<Local>) -> Result<bool> {
 }
 
 async fn select(args: SelectArgs) -> Result<()> {
-    let (from, to): (DateTime<Utc>, DateTime<Utc>) = (args.from.to_utc(), args.to.to_utc());
+    let filter = Filter {
+        role_arns: args.filter_assumed_role_arn,
+        from: args.from.to_utc(),
+        to: args.to.to_utc(),
+    };
     let records = if args.use_cloudtrail_api {
-        aws::lookup_events(from, to).await?
+        let mut records = aws::lookup_events(filter.from, filter.to).await?;
+        records.retain(|record| filter.matches(record));
+        records
     } else {
-        log_dir::load_records(&args.log_dir.expand()?, from, to)
+        log_dir::load_records(&args.log_dir.expand()?, &filter)
     };
 
-    let records: Vec<Value> =
-        cloudtrail::filter_records(records, &args.filter_assumed_role_arn, from, to)
-            .into_iter()
-            .map(|record| record.raw)
-            .collect();
-    print(json!({ "Records": records }))
+    if records.is_empty() {
+        warn!(
+            "No records matching your criteria found! Did you use the right filters? \
+             Did you download the right logfiles? \
+             It might take about 15 minutes for events to turn up in CloudTrail logs."
+        );
+    }
+
+    let records = Records {
+        records: records.into_iter().map(|record| record.raw).collect(),
+    };
+    let mut stdout = BufWriter::new(io::stdout().lock());
+    serde_json::to_writer(&mut stdout, &records).map_err(io::Error::from)?;
+    writeln!(stdout)?;
+    Ok(stdout.flush()?)
 }
 
 fn print(line: impl std::fmt::Display) -> Result<()> {
