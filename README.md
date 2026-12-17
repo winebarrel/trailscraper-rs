@@ -70,6 +70,8 @@ trailscraper last-event-timestamp
 - API Gateway v2 (HTTP and WebSocket) events are supported. The original treats them as v1 events or fails.
 - `TagResource` of API Gateway allows both `PUT` (v1) and `POST` (v2) if the event does not tell which API was used.
 - Unknown API Gateway operations are skipped with a warning.
+- `ImportRestApi` and `ImportApiKeys` of API Gateway produce resources without `?mode=import`.
+- `PutBucketReplication` and `DeleteBucketReplication` of S3 map to `s3:PutReplicationConfiguration`. The original uses `s3:DeleteReplicationConfiguration`.
 - `download` covers every UTC day in the timeframe. The original can miss the first or last day, depending on the time zone and the time of day.
 - `download` lists only the prefixes of the requested days, not the bucket from its root.
 - `guess` accepts policies with a single action or statement in place of a list.

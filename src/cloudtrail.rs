@@ -171,6 +171,8 @@ fn parse_operations(tsv: &'static str) -> Operations {
             let (name, method, uri) = (next(), next(), next());
             // v2 request URIs start with /v2, but IAM resource paths do not.
             let uri = uri.strip_prefix("/v2").unwrap_or(uri);
+            // Some have a fixed query, e.g. /restapis?mode=import.
+            let uri = uri.split('?').next().unwrap_or(uri);
             let path = placeholder.replace_all(uri, "*").into_owned();
             (name, Operation { method, path })
         })
@@ -188,7 +190,7 @@ fn special_action<'a>(event_source: &str, event_name: &'a str) -> &'a str {
         ("s3.amazonaws.com", "DeleteBucketInventoryConfiguration") => "PutInventoryConfiguration",
         ("s3.amazonaws.com", "DeleteBucketLifecycle") => "PutLifecycleConfiguration",
         ("s3.amazonaws.com", "DeleteBucketMetricsConfiguration") => "PutMetricsConfiguration",
-        ("s3.amazonaws.com", "DeleteBucketReplication") => "DeleteReplicationConfiguration",
+        ("s3.amazonaws.com", "DeleteBucketReplication") => "PutReplicationConfiguration",
         ("s3.amazonaws.com", "DeleteBucketTagging") => "PutBucketTagging",
         ("s3.amazonaws.com", "DeleteObjects") => "DeleteObject",
         ("s3.amazonaws.com", "GetBucketAccelerateConfiguration") => "GetAccelerateConfiguration",
@@ -219,7 +221,7 @@ fn special_action<'a>(event_source: &str, event_name: &'a str) -> &'a str {
         ("s3.amazonaws.com", "PutBucketLifecycleConfiguration") => "PutLifecycleConfiguration",
         ("s3.amazonaws.com", "PutBucketMetricsConfiguration") => "PutMetricsConfiguration",
         ("s3.amazonaws.com", "PutBucketNotificationConfiguration") => "PutBucketNotification",
-        ("s3.amazonaws.com", "PutBucketReplication") => "DeleteReplicationConfiguration",
+        ("s3.amazonaws.com", "PutBucketReplication") => "PutReplicationConfiguration",
         ("s3.amazonaws.com", "UploadPart") => "PutObject",
         ("s3.amazonaws.com", "UploadPartCopy") => "PutObject",
         // Not precise, see https://github.com/flosell/trailscraper/issues/27.
@@ -344,6 +346,16 @@ mod tests {
             ("s3.amazonaws.com", "PutBucketCors", "s3:PutBucketCORS"),
             ("s3.amazonaws.com", "DeleteBucketCors", "s3:PutBucketCORS"),
             ("s3.amazonaws.com", "ListObjectsV2", "s3:ListBucket"),
+            (
+                "s3.amazonaws.com",
+                "PutBucketReplication",
+                "s3:PutReplicationConfiguration",
+            ),
+            (
+                "s3.amazonaws.com",
+                "DeleteBucketReplication",
+                "s3:PutReplicationConfiguration",
+            ),
             ("kms.amazonaws.com", "ReEncrypt", "kms:ReEncrypt*"),
         ] {
             let statement = record(source, name, json!({})).to_statement().unwrap();
@@ -365,6 +377,8 @@ mod tests {
     fn maps_api_gateway_events() {
         for (name, parameters, methods, path) in [
             ("CreateRestApi", json!(null), vec!["POST"], "/restapis"),
+            ("ImportRestApi", json!(null), vec!["POST"], "/restapis"),
+            ("ImportApiKeys", json!(null), vec!["POST"], "/apikeys"),
             (
                 "UpdateMethod",
                 json!({"restApiId": "a"}),
