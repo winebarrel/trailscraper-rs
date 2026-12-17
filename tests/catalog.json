@@ -160,6 +160,26 @@
           "sts:AssumeRole"
         ]
       }
+    },
+    "apigateway": {
+      "actions": [
+        "CreatePortal",
+        "GET",
+        "PATCH",
+        "POST",
+        "PUT"
+      ],
+      "operations": {
+        "CreatePortal": [
+          "apigateway:CreatePortal",
+          "apigateway:GetPortalProduct",
+          "apigateway:POST"
+        ],
+        "CreateStage": [
+          "apigateway:POST",
+          "apigateway:PUT"
+        ]
+      }
     }
   },
   "api_gateway": {
@@ -193,6 +213,10 @@
       "TagResource": {
         "method": "POST",
         "path": "/tags/*"
+      },
+      "CreatePortal": {
+        "method": "POST",
+        "path": "/portals"
       }
     }
   }

@@ -53,6 +53,14 @@ impl Action {
         }
     }
 
+    /// Whether this is an HTTP method, as in apigateway:GET.
+    pub fn is_http_method(&self) -> bool {
+        matches!(
+            self.name.as_str(),
+            "DELETE" | "GET" | "HEAD" | "OPTIONS" | "PATCH" | "POST" | "PUT"
+        )
+    }
+
     /// The action without its verb and plural, e.g. "Volume" for "DescribeVolumes".
     fn base(&self) -> String {
         let base = BASE_ACTION_PREFIXES

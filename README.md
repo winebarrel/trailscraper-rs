@@ -79,6 +79,7 @@ The data comes from the [AWS service reference](https://docs.aws.amazon.com/serv
 
 - API Gateway v2 (HTTP and WebSocket) events are supported. The original treats them as v1 events or fails.
 - `TagResource` of API Gateway allows both `PUT` (v1) and `POST` (v2) if the event does not tell which API was used.
+- API Gateway operations with an IAM action of their own, e.g. `CreatePortal`, result in that action instead of an HTTP method.
 - Unknown API Gateway operations are skipped with a warning.
 - `ImportRestApi` and `ImportApiKeys` of API Gateway produce resources without `?mode=import`.
 - `generate` looks up the actions of an operation in the AWS service reference. The original has a handwritten table, mostly for S3, and otherwise assumes that the action is named like the event.

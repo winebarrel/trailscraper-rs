@@ -91,21 +91,26 @@ impl Record {
         if self.event_source == "sts.amazonaws.com" && self.event_name == "GetCallerIdentity" {
             return None;
         }
-        if self.event_source == "apigateway.amazonaws.com" {
+
+        let prefix = self.iam_prefix();
+        let known = catalog.actions_for(prefix, &self.event_name);
+
+        // Newer API Gateway operations have actions of their own, e.g. apigateway:CreatePortal.
+        let has_own_action = known
+            .as_ref()
+            .is_some_and(|actions| !actions.iter().any(Action::is_http_method));
+        if self.event_source == "apigateway.amazonaws.com" && !has_own_action {
             return self.to_api_gateway_statement(catalog, unknown);
         }
 
-        let prefix = self.iam_prefix();
-        let mut action = catalog
-            .actions_for(prefix, &self.event_name)
-            .unwrap_or_else(|| {
-                let action = Action::new(prefix, without_version(&self.event_name));
-                unknown.insert(format!(
-                    "Unknown operation {} of {}, assuming {action}",
-                    self.event_name, self.event_source
-                ));
-                vec![action]
-            });
+        let mut action = known.unwrap_or_else(|| {
+            let action = Action::new(prefix, without_version(&self.event_name));
+            unknown.insert(format!(
+                "Unknown operation {} of {}, assuming {action}",
+                self.event_name, self.event_source
+            ));
+            vec![action]
+        });
         action.sort_by_cached_key(Action::to_string);
 
         let mut resource = self.resource_arns.clone();
@@ -113,7 +118,7 @@ impl Record {
         Some(Statement::allow(action, resource))
     }
 
-    /// API Gateway permissions are HTTP methods on resource paths.
+    /// Most API Gateway permissions are HTTP methods on resource paths.
     ///
     /// v1 (REST) and v2 (HTTP/WebSocket) share the event source. v2 events carry apiId in
     /// requestParameters, v1 events carry restApiId.
@@ -344,6 +349,22 @@ mod tests {
                 summary(&statement),
                 (actions, vec![format!("arn:aws:apigateway:*::{path}")]),
                 "{name} {parameters}"
+            );
+        }
+    }
+
+    #[test]
+    fn uses_named_api_gateway_actions() {
+        for (extra, resource) in [
+            (json!({}), "*"),
+            (json!({"resources": [{"ARN": "arn:portal"}]}), "arn:portal"),
+        ] {
+            let statement = record("apigateway.amazonaws.com", "CreatePortal", extra)
+                .to_statement(&fixture(), &mut BTreeSet::new())
+                .unwrap();
+            assert_eq!(
+                summary(&statement),
+                (strings(&["apigateway:CreatePortal"]), strings(&[resource]))
             );
         }
     }
