@@ -121,6 +121,16 @@ fn select_prints_all_records() {
 }
 
 #[test]
+fn select_keeps_whitespace_if_asked() {
+    let output = stdout(&["select", "--log-dir", DATA_DIR, "--keep-whitespace"], "");
+    assert!(
+        output.contains("{\n      \"eventVersion\": \"1.05\""),
+        "{output}"
+    );
+    assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), events());
+}
+
+#[test]
 fn select_filters_by_role() {
     let role = "arn:aws:iam::111111111111:role/someRole";
     let expected = json!({"Records": [events()["Records"][0]]});
