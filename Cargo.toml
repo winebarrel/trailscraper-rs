@@ -5,6 +5,7 @@ edition = "2024"
 description = "Get valuable information out of AWS CloudTrail (Rust port of flosell/trailscraper)"
 license = "Apache-2.0"
 repository = "https://github.com/winebarrel/trailscraper-rs"
+homepage = "https://github.com/winebarrel/trailscraper-rs"
 readme = "README.md"
 publish = false
 

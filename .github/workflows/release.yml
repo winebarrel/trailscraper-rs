@@ -295,6 +295,7 @@ jobs:
     needs:
       - plan
       - host
+      - custom-attest
     runs-on: "ubuntu-22.04"
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
