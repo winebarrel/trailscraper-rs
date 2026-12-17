@@ -11,8 +11,12 @@ This is a Rust port of [flosell/trailscraper](https://github.com/flosell/trailsc
 ## Installation
 
 ```
-cargo install --git https://github.com/winebarrel/trailscraper-rs
+brew install winebarrel/trailscraper-rs/trailscraper-rs
 ```
+
+This installs the command `trailscraper`, so it conflicts with the `trailscraper` formula of the original.
+
+Prebuilt archives for macOS (Apple Silicon), Linux (x86_64, aarch64) and Windows (x86_64) are on the [releases page](https://github.com/winebarrel/trailscraper-rs/releases).
 
 ## Usage
 

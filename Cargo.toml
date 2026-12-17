@@ -36,3 +36,12 @@ aws-sdk-s3 = { version = "1.166.0", features = ["test-util"] }
 aws-smithy-mocks = "0.3.0"
 httpmock = "0.9.0"
 tempfile = "3.27.0"
+
+# dist skips packages with publish = false otherwise
+[package.metadata.dist]
+dist = true
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
