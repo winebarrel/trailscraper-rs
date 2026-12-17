@@ -1,6 +1,6 @@
 [package]
 name = "trailscraper-rs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Get valuable information out of AWS CloudTrail (Rust port of flosell/trailscraper)"
 license = "Apache-2.0"
