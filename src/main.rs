@@ -1,5 +1,7 @@
 mod aws;
+mod catalog;
 mod cloudtrail;
+mod fs;
 mod iam;
 mod log_dir;
 mod time;
@@ -16,6 +18,7 @@ use log::LevelFilter;
 use serde_json::{Value, json};
 
 use crate::aws::{Downloader, LogLocation};
+use crate::catalog::Catalog;
 use crate::iam::PolicyDocument;
 use crate::log_dir::Records;
 
@@ -45,6 +48,8 @@ enum Command {
         #[arg(long)]
         only: Vec<String>,
     },
+    /// Update the cached information about IAM actions that "generate" and "guess" use
+    UpdateCache,
     /// Print the most recent cloudtrail event timestamp
     LastEventTimestamp {
         #[command(flatten)]
@@ -64,14 +69,8 @@ struct LogDir {
 }
 
 impl LogDir {
-    /// The path with a leading "~" expanded.
     fn expand(&self) -> Result<PathBuf> {
-        match self.path.strip_prefix("~") {
-            Ok(rest) => Ok(std::env::home_dir()
-                .context("could not find the home directory")?
-                .join(rest)),
-            Err(_) => Ok(self.path.clone()),
-        }
+        fs::expand_home(&self.path)
     }
 }
 
@@ -158,13 +157,25 @@ async fn run(command: Command) -> Result<()> {
         Command::Generate => {
             let records: Records =
                 serde_json::from_reader(io::stdin().lock()).context("could not read records")?;
-            print(cloudtrail::generate_policy(&records.parse())?.to_json()?)
+            let catalog = Catalog::load(&fs::expand_home(Path::new(CACHE))?).await?;
+            print(cloudtrail::generate_policy(&records.parse(), &catalog)?.to_json()?)
         }
         Command::Guess { only } => {
             let policy: PolicyDocument =
                 serde_json::from_reader(io::stdin().lock()).context("could not read policy")?;
             let prefixes: Vec<String> = only.iter().map(|s| iam::title_case(s)).collect();
-            print(iam::guess_statements(policy, &prefixes).to_json()?)
+            let catalog = Catalog::load(&fs::expand_home(Path::new(CACHE))?).await?;
+            print(iam::guess_statements(policy, &catalog, &prefixes).to_json()?)
+        }
+        Command::UpdateCache => {
+            let cache = fs::expand_home(Path::new(CACHE))?;
+            let catalog = Catalog::update(&cache).await?;
+            print(format_args!(
+                "Updated {} ({} services, {} actions)",
+                cache.display(),
+                catalog.service_count(),
+                catalog.action_count()
+            ))
         }
         Command::LastEventTimestamp { log_dir } => {
             let dir = log_dir.expand()?;
@@ -175,6 +186,7 @@ async fn run(command: Command) -> Result<()> {
     }
 }
 
+const CACHE: &str = "~/.trailscraper/cache.json";
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S%:z";
 
 async fn download(args: DownloadArgs) -> Result<()> {

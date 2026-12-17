@@ -10,8 +10,16 @@ const EVENTS: &str =
     include_str!("data/111111111111_CloudTrail_eu-central-1_20171211T1505Z_A6kvhMoVeCsc7v8U.json");
 
 fn run(args: &[&str], stdin: &str) -> Output {
+    // Keeps the tests off the network and away from the real cache.
+    let home = tempfile::tempdir().unwrap();
+    let cache_dir = home.path().join(".trailscraper");
+    std::fs::create_dir(&cache_dir).unwrap();
+    std::fs::write(cache_dir.join("cache.json"), include_str!("catalog.json")).unwrap();
+
     let mut child = Command::new(env!("CARGO_BIN_EXE_trailscraper"))
         .args(args)
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

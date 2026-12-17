@@ -4,7 +4,7 @@
 
 A command-line tool to get valuable information out of AWS CloudTrail.
 
-This is a Rust port of [flosell/trailscraper](https://github.com/flosell/trailscraper). The command is also called `trailscraper` and takes the same subcommands and options.
+This is a Rust port of [flosell/trailscraper](https://github.com/flosell/trailscraper). The command is also called `trailscraper` and takes the same subcommands and options, plus `update-cache`.
 
 ## Installation
 
@@ -61,6 +61,16 @@ Print the time of the latest downloaded event:
 trailscraper last-event-timestamp
 ```
 
+### Cache
+
+`generate` and `guess` need to know the IAM actions and which API operations use them. They fetch this on first use and cache it in `~/.trailscraper/cache.json`. The cache does not expire. To update it:
+
+```
+trailscraper update-cache
+```
+
+The data comes from the [AWS service reference](https://docs.aws.amazon.com/service-authorization/latest/reference/service-reference.html) and, for API Gateway, from the service definitions in [botocore](https://github.com/boto/botocore). No credentials are needed.
+
 ### Times
 
 `--from` and `--to` accept `now`, `yesterday`, `one hour ago`, `-1days`, `in 10 minutes`, `2017-01-01`, `2017-01-01 10:00:00` and `2017-01-01T10:00:00Z`. Times without an offset are local.
@@ -71,18 +81,18 @@ trailscraper last-event-timestamp
 - `TagResource` of API Gateway allows both `PUT` (v1) and `POST` (v2) if the event does not tell which API was used.
 - Unknown API Gateway operations are skipped with a warning.
 - `ImportRestApi` and `ImportApiKeys` of API Gateway produce resources without `?mode=import`.
-- `PutBucketReplication` and `DeleteBucketReplication` of S3 map to `s3:PutReplicationConfiguration`. The original uses `s3:DeleteReplicationConfiguration`.
+- `generate` looks up the actions of an operation in the AWS service reference. The original has a handwritten table, mostly for S3, and otherwise assumes that the action is named like the event.
+- If an operation may need several actions, `generate` uses the one named like the event, or all of them if there is none. For example, `CopyObject` results in `s3:GetObject`, `s3:PutObject`, `s3:PutObjectAcl` and more.
 - `download` covers every UTC day in the timeframe. The original can miss the first or last day, depending on the time zone and the time of day.
 - `download` lists only the prefixes of the requested days, not the bucket from its root.
-- `guess` uses the actions in the [AWS service reference](https://docs.aws.amazon.com/service-authorization/latest/reference/service-reference.html). The list of the original dates from 2018.
+- `guess` uses the current IAM actions from AWS. The list bundled with the original dates from 2018.
 - `guess` accepts policies with a single action or statement in place of a list.
 - Times are limited to the English formats above.
 
-Generated actions are a heuristic, as in the original. CloudTrail events do not always map to an IAM action of the same name, so review the policies.
+CloudTrail does not record which permissions were used, so review the generated policies.
 
 ## Development
 
 ```
 cargo test
-scripts/update-data.sh  # update known IAM actions and API Gateway operations
 ```

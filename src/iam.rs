@@ -1,12 +1,14 @@
 //! IAM policy documents and knowledge about existing IAM actions.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::LazyLock;
 
 use anyhow::{Result, bail};
 use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::catalog::Catalog;
 
 const BASE_ACTION_PREFIXES: &[&str] = &[
     "Describe",
@@ -37,12 +39,6 @@ const BASE_ACTION_PREFIXES: &[&str] = &[
     "PUT",
 ];
 
-static KNOWN_ACTIONS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
-    include_str!("../data/known-iam-actions.txt")
-        .lines()
-        .collect()
-});
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Action {
     pub prefix: String,
@@ -66,7 +62,7 @@ impl Action {
     }
 
     /// Known actions that work on the same thing as this one.
-    pub fn matching_actions(&self, allowed_prefixes: &[String]) -> Vec<Action> {
+    pub fn matching_actions(&self, catalog: &Catalog, allowed_prefixes: &[String]) -> Vec<Action> {
         let prefixes: Vec<&str> = if allowed_prefixes.is_empty() {
             BASE_ACTION_PREFIXES.to_vec()
         } else {
@@ -78,7 +74,7 @@ impl Action {
             .iter()
             .flat_map(|suffix| prefixes.iter().map(move |prefix| (prefix, suffix)))
             .map(|(prefix, suffix)| Action::new(&self.prefix, format!("{prefix}{base}{suffix}")))
-            .filter(|action| action != self && KNOWN_ACTIONS.contains(action.to_string().as_str()))
+            .filter(|action| action != self && catalog.has_action(action))
             .collect()
     }
 }
@@ -222,14 +218,18 @@ impl PolicyDocument {
 }
 
 /// Adds a statement with related actions after each statement that has any.
-pub fn guess_statements(policy: PolicyDocument, allowed_prefixes: &[String]) -> PolicyDocument {
+pub fn guess_statements(
+    policy: PolicyDocument,
+    catalog: &Catalog,
+    allowed_prefixes: &[String],
+) -> PolicyDocument {
     let mut statement = Vec::new();
 
     for original in policy.statement {
         let action: Vec<Action> = original
             .action
             .iter()
-            .flat_map(|action| action.matching_actions(allowed_prefixes))
+            .flat_map(|action| action.matching_actions(catalog, allowed_prefixes))
             .collect();
         let guessed = (!action.is_empty()).then(|| Statement {
             action,
@@ -259,6 +259,7 @@ pub fn title_case(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::fixture;
 
     fn action(s: &str) -> Action {
         let (prefix, name) = s.split_once(':').unwrap();
@@ -317,7 +318,7 @@ mod tests {
             ),
         ] {
             let actual: Vec<String> = action(input)
-                .matching_actions(&[])
+                .matching_actions(&fixture(), &[])
                 .iter()
                 .map(Action::to_string)
                 .collect();
@@ -328,7 +329,7 @@ mod tests {
     #[test]
     fn matching_actions_with_allowed_prefixes() {
         assert_eq!(
-            action("ec2:DetachVolume").matching_actions(&["Attach".to_string()]),
+            action("ec2:DetachVolume").matching_actions(&fixture(), &["Attach".to_string()]),
             [action("ec2:AttachVolume")]
         );
     }
@@ -358,7 +359,7 @@ mod tests {
             r#"{"Version":"2012-10-17","Statement":{"Effect":"Allow","Action":"s3:PutObject","Resource":"*"}}"#,
         )
         .unwrap();
-        let guessed = guess_statements(policy, &["Get".to_string()]);
+        let guessed = guess_statements(policy, &fixture(), &["Get".to_string()]);
         assert_eq!(guessed.statement.len(), 2);
         assert_eq!(
             guessed.statement[0].resource,

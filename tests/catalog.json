@@ -1,0 +1,199 @@
+{
+  "services": {
+    "autoscaling": {
+      "actions": [
+        "CreateAutoScalingGroup",
+        "DeleteAutoScalingGroup",
+        "DescribeAutoScalingGroups",
+        "UpdateAutoScalingGroup",
+        "DescribeLaunchConfigurations"
+      ],
+      "operations": {
+        "DescribeLaunchConfigurations": [
+          "autoscaling:DescribeLaunchConfigurations"
+        ]
+      }
+    },
+    "cloudfront": {
+      "actions": [
+        "UpdateDistribution"
+      ],
+      "operations": {
+        "UpdateDistribution": [
+          "cloudfront:GetVpcOrigin",
+          "cloudfront:UpdateDistribution"
+        ]
+      }
+    },
+    "cloudwatch": {
+      "actions": [
+        "DescribeAlarms"
+      ],
+      "operations": {
+        "DescribeAlarms": [
+          "cloudwatch:DescribeAlarms"
+        ]
+      }
+    },
+    "ec2": {
+      "actions": [
+        "AttachVolume",
+        "CreateVolume",
+        "DescribeInstances",
+        "DescribeVolumes",
+        "DescribeVpcs",
+        "DetachVolume"
+      ],
+      "operations": {
+        "DescribeInstances": [
+          "ec2:DescribeInstances"
+        ],
+        "DescribeVpcs": [
+          "ec2:DescribeVpcs"
+        ]
+      }
+    },
+    "elasticloadbalancing": {
+      "actions": [
+        "AddTags",
+        "DescribeTags",
+        "RemoveTags"
+      ],
+      "operations": {}
+    },
+    "kms": {
+      "actions": [
+        "Decrypt",
+        "Encrypt",
+        "GenerateDataKey",
+        "ReEncryptFrom",
+        "ReEncryptTo"
+      ],
+      "operations": {
+        "ReEncrypt": [
+          "kms:ReEncryptFrom",
+          "kms:ReEncryptTo"
+        ]
+      }
+    },
+    "lambda": {
+      "actions": [
+        "ListVersionsByFunction"
+      ],
+      "operations": {
+        "ListVersionsByFunction": [
+          "lambda:ListVersionsByFunction"
+        ]
+      }
+    },
+    "memorydb": {
+      "actions": [
+        "CreateAcl",
+        "TagResource"
+      ],
+      "operations": {
+        "CreateACL": [
+          "memorydb:CreateAcl",
+          "memorydb:TagResource"
+        ]
+      }
+    },
+    "rds": {
+      "actions": [
+        "ListTagsForResource"
+      ],
+      "operations": {
+        "ListTagsForResource": [
+          "rds:ListTagsForResource"
+        ]
+      }
+    },
+    "s3": {
+      "actions": [
+        "DeleteObject",
+        "GetObject",
+        "PutBucketCORS",
+        "PutBucketPublicAccessBlock",
+        "PutObject",
+        "PutObjectAcl"
+      ],
+      "operations": {
+        "CopyObject": [
+          "s3:GetObject",
+          "s3:PutObject"
+        ],
+        "DeleteBucketCors": [
+          "s3:PutBucketCORS"
+        ],
+        "PutObject": [
+          "s3:PutObject",
+          "s3:PutObjectAcl"
+        ]
+      }
+    },
+    "securityhub": {
+      "actions": [
+        "CancelExportJobV2"
+      ],
+      "operations": {
+        "CancelExportJobV2": [
+          "securityhub:CancelExportJobV2"
+        ]
+      }
+    },
+    "sqs": {
+      "actions": [
+        "SendMessage"
+      ],
+      "operations": {
+        "SendMessageBatch": [
+          "sqs:SendMessage"
+        ]
+      }
+    },
+    "sts": {
+      "actions": [
+        "AssumeRole"
+      ],
+      "operations": {
+        "AssumeRole": [
+          "sts:AssumeRole"
+        ]
+      }
+    }
+  },
+  "api_gateway": {
+    "v1": {
+      "CreateRestApi": {
+        "method": "POST",
+        "path": "/restapis"
+      },
+      "CreateStage": {
+        "method": "POST",
+        "path": "/restapis/*/stages"
+      },
+      "TagResource": {
+        "method": "PUT",
+        "path": "/tags/*"
+      },
+      "UpdateMethod": {
+        "method": "PATCH",
+        "path": "/restapis/*/resources/*/methods/*"
+      }
+    },
+    "v2": {
+      "CreateStage": {
+        "method": "POST",
+        "path": "/apis/*/stages"
+      },
+      "GetApis": {
+        "method": "GET",
+        "path": "/apis"
+      },
+      "TagResource": {
+        "method": "POST",
+        "path": "/tags/*"
+      }
+    }
+  }
+}
