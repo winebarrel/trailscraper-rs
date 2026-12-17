@@ -85,7 +85,3 @@ Generated actions are a heuristic, as in the original. CloudTrail events do not 
 cargo test
 scripts/update-data.sh  # update known IAM actions and API Gateway operations
 ```
-
-## License
-
-Apache-2.0. See [NOTICE](NOTICE) for the origin of the code and data.
