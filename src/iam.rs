@@ -306,10 +306,7 @@ mod tests {
                     "autoscaling:DescribeAutoScalingGroups",
                 ],
             ),
-            (
-                "s3:PutObject",
-                vec!["s3:DeleteObject", "s3:GetObject", "s3:ListObjects"],
-            ),
+            ("s3:PutObject", vec!["s3:DeleteObject", "s3:GetObject"]),
             ("kms:Encrypt", vec!["kms:GenerateDataKey", "kms:Decrypt"]),
             (
                 "elasticloadbalancing:RemoveTags",

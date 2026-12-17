@@ -74,6 +74,7 @@ trailscraper last-event-timestamp
 - `PutBucketReplication` and `DeleteBucketReplication` of S3 map to `s3:PutReplicationConfiguration`. The original uses `s3:DeleteReplicationConfiguration`.
 - `download` covers every UTC day in the timeframe. The original can miss the first or last day, depending on the time zone and the time of day.
 - `download` lists only the prefixes of the requested days, not the bucket from its root.
+- `guess` uses the actions in the [AWS service reference](https://docs.aws.amazon.com/service-authorization/latest/reference/service-reference.html). The list of the original dates from 2018.
 - `guess` accepts policies with a single action or statement in place of a list.
 - Times are limited to the English formats above.
 
