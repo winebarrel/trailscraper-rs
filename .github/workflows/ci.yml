@@ -58,7 +58,7 @@ jobs:
             jq -r 'select(.executable) | "--object=" + .executable' |
             xargs "$llvm/llvm-cov" export --format=lcov --instr-profile=target/coverage.profdata \
               --ignore-filename-regex='/(registry|rustc|tests)/' > lcov.info
-      - uses: codecov/codecov-action@v7.1.1
+      - uses: codecov/codecov-action@v7.2.0
         with:
           files: lcov.info
           disable_search: true
